@@ -48,16 +48,27 @@ test('owned PR uses GitCode assignees, fixes feedback, and rereviews the origina
     ['bot-lisi', 'bot-wangwu']);
 
   await workflow.onFeishuMessage(botResult('lisi-initial', LISI.botOpenId, 'initial', 0));
+  assert.equal(context.store.getPr('org/repo#7').phase, 'awaiting_review');
+  const receipts = () => context.sent.filter((item) => /位 reviewer 未回复/.test(item[1]));
+  assert.deepEqual(receipts().map(([chatId, text]) => [chatId, text]), [
+    ['chat', '已收到 李四 bot 的审查结果，本轮还有 1 位 reviewer 未回复：https://gitcode.com/org/repo/pull/7'],
+  ]);
+  await workflow.onFeishuMessage(botResult('lisi-initial-duplicate', LISI.botOpenId, 'initial', 0));
+  assert.equal(receipts().length, 1);
+
   await workflow.onFeishuMessage(botResult('wangwu-initial', WANGWU.botOpenId, 'initial', 0));
   await waitFor(() => context.store.getPr('org/repo#7').phase === 'awaiting_rereview');
   assert.equal(addressCalls, 1);
   const rereview = context.sent.find((item) => String(item[1]).includes('action=request mode=rereview cycle=1'));
   assert.equal(rereview[2][0].openId, LISI.botOpenId);
   assert.equal(context.sent.filter((item) => /正在同步 GitCode comments 状态/.test(item[1])).length, 1);
+  assert.equal(receipts().length, 2);
+  assert.match(receipts()[1][1], /已收到 王五 bot 的审查结果，本轮还有 0 位 reviewer 未回复，正在同步/);
 
   unresolved = [];
   await workflow.onFeishuMessage(botResult('lisi-rereview', LISI.botOpenId, 'rereview', 1));
   await waitFor(() => context.store.getPr('org/repo#7').phase === 'completed');
+  assert.equal(receipts().length, 2);
   assert.ok(context.sent.some((item) => String(item[1]).includes('可以合入')));
 });
 

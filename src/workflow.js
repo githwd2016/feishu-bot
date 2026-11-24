@@ -438,17 +438,26 @@ export class ReviewWorkflow {
         [this.#person(state.requesterOpenId, state.requesterName)]);
       return;
     }
-    if (Object.values(state.pending).some((status) => status === 'pending')) return;
-    await this.#processReviewRound(pr, state);
+    const statuses = Object.values(state.pending);
+    const remaining = statuses.filter((status) => status === 'pending').length;
+    let completionMessage;
+    if (statuses.length > 1) {
+      const reviewerName = state.reviewers?.find((reviewer) => reviewer.id === reviewerId)?.name || reviewerId;
+      const reviewType = state.phase === 'awaiting_rereview' ? '复审' : '审查';
+      completionMessage = `已收到 ${reviewerName} 的${reviewType}结果，本轮还有 ${remaining} 位 reviewer 未回复`;
+      if (remaining > 0) await this.#sendProgress(state.chatId, `${completionMessage}：${pr.url}`);
+    }
+    if (remaining > 0) return;
+    await this.#processReviewRound(pr, state, { completionMessage });
   }
 
-  async #processReviewRound(pr, state, { completionAnnounced = false } = {}) {
+  async #processReviewRound(pr, state, { completionAnnounced = false, completionMessage } = {}) {
     if (TERMINAL_PHASES.has(this.store.getPr(pr.key)?.phase)) return;
     const manuallySkipped = (state.manualReviewSkippedReviewers || []).length > 0
       && !Object.values(state.pending || {}).some((status) => status === 'pending');
-    const reviewCompletion = manuallySkipped
+    const reviewCompletion = completionMessage ?? (manuallySkipped
       ? `已人工确认审查完成（跳过 ${(state.manualReviewSkippedReviewers || []).length} 个未返回结果的 reviewer）`
-      : '所有 reviewer 已完成';
+      : '所有 reviewer 已完成');
     if (!completionAnnounced) {
       await this.#sendProgress(state.chatId, `${reviewCompletion}，正在同步 ${this.provider === 'gitcode' ? 'GitCode' : '远端'} comments 状态：${pr.url}`);
     }
