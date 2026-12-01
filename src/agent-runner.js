@@ -1166,13 +1166,19 @@ export function parseOpenCodeExport(stdout) {
   } catch {
     throw new Error('OpenCode export 返回了无效 JSON');
   }
-  const texts = [];
-  collectTextParts(exported, texts);
-  for (const text of texts.reverse()) {
+  const messages = Array.isArray(exported?.messages) ? exported.messages : [];
+  const lastAssistant = messages.findLast((message) => (message?.info?.role ?? message?.type) === 'assistant');
+  // Older exports may omit message roles. Read only message text, never
+  // nested tool content, which can contain unrelated JSON.
+  const finalMessage = lastAssistant ?? messages.findLast((message) => !(message?.info?.role ?? message?.type));
+  const parts = finalMessage?.parts ?? finalMessage?.content;
+  const texts = Array.isArray(parts)
+    ? parts.filter((part) => part?.type === 'text' && typeof part.text === 'string').map((part) => part.text)
+    : [];
+  for (const text of [...texts].reverse().concat(texts.join(''))) {
     const parsed = parseJsonObject(text);
     if (parsed) return parsed;
   }
-  const lastAssistant = exported.messages?.findLast((message) => message.type === 'assistant' || message.info?.role === 'assistant');
   if (lastAssistant?.finish === 'length' || lastAssistant?.info?.finish === 'length') {
     throw new Error('OpenCode 达到模型输出长度上限，任务未生成最终结果；请缩小任务范围后重试');
   }
@@ -1226,19 +1232,16 @@ function delay(ms, signal) {
   });
 }
 
-function collectTextParts(value, output) {
-  if (Array.isArray(value)) {
-    for (const item of value) collectTextParts(item, output);
-    return;
-  }
-  if (!value || typeof value !== 'object') return;
-  if (value.type === 'text' && typeof value.text === 'string') output.push(value.text);
-  for (const child of Object.values(value)) collectTextParts(child, output);
-}
-
 function parseJsonObject(value) {
-  const cleaned = String(value).trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
-  try { return JSON.parse(cleaned); } catch {}
+  const text = String(value).trim();
+  const fences = [...text.matchAll(/^[ \t]*```([^\r\n]*)\r?\n([\s\S]*?)\r?\n[ \t]*```[ \t]*$/gm)];
+  const lastFence = fences.at(-1);
+  const cleaned = lastFence && lastFence.index + lastFence[0].length === text.length
+    && ['', 'json'].includes(lastFence[1].trim().toLowerCase()) ? lastFence[2].trim() : text;
+  try {
+    const parsed = JSON.parse(cleaned);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {}
   const start = cleaned.indexOf('{');
   const end = cleaned.lastIndexOf('}');
   if (start < 0 || end <= start) return null;

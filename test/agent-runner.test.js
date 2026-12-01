@@ -273,6 +273,12 @@ test('parseOpenCodeResult accepts fenced JSON text events', () => {
   assert.equal(result.status, 'success');
 });
 
+test('parseOpenCodeResult extracts the final JSON fence after prose containing braces', () => {
+  const expected = { status: 'success', prUrl: 'https://github.com/org/repo/pull/9' };
+  const text = ['Reviewed PUT /sessions/{session_id}/goal.', '```json', JSON.stringify(expected), '```'].join('\n');
+  assert.deepEqual(parseOpenCodeResult(JSON.stringify({ type: 'text', part: { text } })), expected);
+});
+
 test('Claude completion parsing accepts schema JSON and stream events', () => {
   const structured = { status: 'success', action: 'inspect', prUrl: 'https://gitcode.com/org/repo/pull/9' };
   const json = JSON.stringify({ session_id: 'claude-json', result: JSON.stringify(structured), structured_output: structured });
@@ -307,6 +313,17 @@ test('OpenCode export reports an interrupted length-limited session', () => {
   ] })), /模型输出长度上限/);
 });
 
+test('OpenCode export rejects unrelated JSON from tools or earlier messages', () => {
+  const exported = { messages: [
+    { type: 'assistant', content: [{ type: 'text', text: '{"status":"success"}' }] },
+    { type: 'assistant', content: [
+      { type: 'text', text: 'Review finished' },
+      { type: 'tool', output: [{ type: 'text', text: '[]' }] },
+    ] },
+  ] };
+  assert.throws(() => parseOpenCodeExport(JSON.stringify(exported)), /没有可解析的 JSON 最终结果/);
+});
+
 test('AgentRunner preserves large OpenCode session exports', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fake-opencode-export-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -319,11 +336,11 @@ if (args[0] === 'run') {
   if (args.join(' ') !== 'session export ses_large') process.exit(2);
   process.stdout.write(JSON.stringify({ messages: [
     { type: 'assistant', content: [{ type: 'text', text: 'x'.repeat(550000) }] },
-    { type: 'assistant', content: [{ type: 'text', text: JSON.stringify({
+    { type: 'assistant', content: [{ type: 'text', text: ['Reviewed /sessions/{session_id}/goal.', '\`\`\`json', JSON.stringify({
       status: 'success', action: 'inspect', prUrl: 'https://gitcode.com/org/repo/pull/9',
       unresolvedCount: 0, unresolvedReviewerLogins: [], commentsPosted: 0,
       commentsReplied: 0, commentsResolved: 0, commitSha: null, summary: 'ok', blockers: [],
-    }) }] },
+    }), '\`\`\`'].join('\\n') }] },
   ] }));
 }
 `, { mode: 0o755 });
